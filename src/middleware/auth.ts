@@ -14,15 +14,15 @@ declare global {
 }
 
 /**
- * Extracts and verifies the JWT from either the HttpOnly cookie (browser clients)
- * or the Authorization: Bearer header (API/mobile clients).
+ * Extracts and verifies the JWT from the Authorization: Bearer header first
+ * (supporting cross-site/Incognito clients), falling back to the HttpOnly cookie.
  */
 export function verifyToken(req: Request, res: Response, next: NextFunction): void {
-  const cookieToken = req.cookies?.[AUTH_COOKIE_NAME] as string | undefined;
   const authHeader = req.headers.authorization;
   const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
+  const cookieToken = req.cookies?.[AUTH_COOKIE_NAME] as string | undefined;
 
-  const token = cookieToken || bearerToken;
+  const token = bearerToken || cookieToken;
 
   if (!token) {
     res.status(401).json({ error: 'Authentication required' });
