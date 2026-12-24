@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  PROVIDER
+  ADMIN
+}
+
+enum BookingStatus {
+  PENDING
+  PAID
+  APPROVED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  // Optional so users who sign in exclusively via Google OAuth don't need a password.
+  passwordHash String?
+  role         Role      @default(USER)
+  isBlocked    Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+
+  turfs    Turf[]
+  bookings Booking[]
+}
+
+model Turf {
+  id           String    @id @default(cuid())
+  name         String
+  location     String
+  sportType    String
+  pricePerHour Float
+  description  String
+  imageUrl     String?
+  amenities    String[]
+  ownerId      String
+  owner        User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+
+  bookings Booking[]
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  turfId      String
+  turf        Turf          @relation(fields: [turfId], references: [id], onDelete: Cascade)
+  // Stored as ISO date string (YYYY-MM-DD) to avoid timezone-shift issues when matching slots.
+  date        String
+  timeSlot    String
+  totalAmount Float
+  status      BookingStatus @default(PENDING)
+  createdAt   DateTime      @default(now())
+
+  payment Payment?
+
+  // Enforces at the database level that two users cannot book the same turf, date, and slot.
+  @@unique([turfId, date, timeSlot])
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  bookingId     String        @unique
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  transactionId String        @unique
+  gateway       String
+  amount        Float
+  status        PaymentStatus @default(PENDING)
+  verifiedAt    DateTime?
+  createdAt     DateTime      @default(now())
+}

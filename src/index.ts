@@ -1,0 +1,47 @@
+import 'dotenv/config';
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import authRoutes from './routes/auth';
+
+const app = express();
+const PORT = Number(process.env.PORT) || 5000;
+const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173';
+
+// Sets secure HTTP response headers (e.g., X-Content-Type-Options, X-Frame-Options) by default.
+app.use(helmet());
+
+// Restrict cross-origin requests to the trusted frontend origin so credentials (HttpOnly cookies) are safe.
+app.use(
+  cors({
+    origin: CLIENT_URL,
+    credentials: true,
+  })
+);
+
+app.use(express.json());
+app.use(cookieParser());
+
+app.get('/health', (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('/api/auth', authRoutes);
+
+app.use((_req: Request, res: Response) => {
+  res.status(404).json({ error: 'Route not found' });
+});
+
+// Centralized error handler prevents leaking stack traces or internal details to clients.
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('Unhandled error:', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+app.listen(PORT, () => {
+  console.log(`PitchPulse server running on http://localhost:${PORT}`);
+});
