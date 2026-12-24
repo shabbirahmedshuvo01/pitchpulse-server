@@ -9,6 +9,34 @@ import { checkNotBlocked, verifyToken } from '../middleware/auth';
 const router = Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
+/**
+ * Prevents open-redirect vulnerabilities by allowing only relative paths on our frontend.
+ * Rejects protocol-relative URLs like "//evil.com" or "/\\evil.com".
+ */
+function getSafeRedirectPath(rawRedirect: unknown): string {
+  if (
+    typeof rawRedirect === 'string' &&
+    rawRedirect.startsWith('/') &&
+    !rawRedirect.startsWith('//') &&
+    !rawRedirect.startsWith('/\\')
+  ) {
+    return rawRedirect;
+  }
+  return '/';
+}
+
+function getGoogleCallbackUrl(req: Request): string {
+  return process.env.GOOGLE_CALLBACK_URL || `${req.protocol}://${req.get('host')}/api/auth/google/callback`;
+}
+
+function createGoogleOAuthClient(req: Request): OAuth2Client {
+  return new OAuth2Client(
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_CLIENT_SECRET,
+    getGoogleCallbackUrl(req)
+  );
+}
+
 // Never allow clients to self-assign ADMIN during public registration.
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
@@ -111,6 +139,101 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
       },
       token,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/google', (req: Request, res: Response) => {
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    res.status(500).json({ error: 'Google OAuth is not configured on the server' });
+    return;
+  }
+
+  const safeRedirect = getSafeRedirectPath(req.query.redirect);
+  const state = Buffer.from(JSON.stringify({ redirect: safeRedirect }), 'utf8').toString('base64url');
+  const oauthClient = createGoogleOAuthClient(req);
+
+  const authUrl = oauthClient.generateAuthUrl({
+    access_type: 'offline',
+    scope: ['openid', 'email', 'profile'],
+    state,
+    prompt: 'select_account',
+  });
+
+  res.redirect(authUrl);
+});
+
+router.get('/google/callback', async (req: Request, res: Response, next: NextFunction) => {
+  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+
+  let safeRedirect = '/';
+  if (typeof req.query.state === 'string') {
+    try {
+      const decoded = JSON.parse(Buffer.from(req.query.state, 'base64url').toString('utf8')) as {
+        redirect?: unknown;
+      };
+      safeRedirect = getSafeRedirectPath(decoded.redirect);
+    } catch {
+      safeRedirect = '/';
+    }
+  }
+
+  const code = req.query.code;
+  if (req.query.error || typeof code !== 'string' || !code) {
+    res.redirect(`${clientUrl}/login?error=google_auth_failed`);
+    return;
+  }
+
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    res.status(500).json({ error: 'Google OAuth is not configured on the server' });
+    return;
+  }
+
+  try {
+    const oauthClient = createGoogleOAuthClient(req);
+    const { tokens } = await oauthClient.getToken(code);
+
+    if (!tokens.id_token) {
+      res.redirect(`${clientUrl}/login?error=google_auth_failed`);
+      return;
+    }
+
+    const ticket = await oauthClient.verifyIdToken({
+      idToken: tokens.id_token,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+    if (!payload || !payload.email || !payload.email_verified) {
+      res.redirect(`${clientUrl}/login?error=google_email_unverified`);
+      return;
+    }
+
+    const email = payload.email.toLowerCase();
+    const name = payload.name || email.split('@')[0];
+
+    const user = await prisma.user.upsert({
+      where: { email },
+      update: {},
+      create: {
+        name,
+        email,
+        passwordHash: null,
+        role: 'USER',
+      },
+      select: SAFE_USER_SELECT,
+    });
+
+    if (user.isBlocked) {
+      res.redirect(`${clientUrl}/login?error=account_blocked`);
+      return;
+    }
+
+    const token = signToken({ userId: user.id, role: user.role });
+    setAuthCookie(res, token);
+
+    res.redirect(`${clientUrl}${safeRedirect}`);
   } catch (error) {
     next(error);
   }
