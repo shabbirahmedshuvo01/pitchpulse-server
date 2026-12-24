@@ -94,6 +94,26 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
+// Placed before GET /:id so Express matches "/my" literally instead of treating "my" as a turf id.
+router.get(
+  '/my',
+  verifyToken,
+  checkNotBlocked,
+  verifyRole('PROVIDER', 'ADMIN'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const turfs = await prisma.turf.findMany({
+        where: { ownerId: req.user!.userId },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      res.status(200).json({ turfs });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const turfId = req.params.id as string;
