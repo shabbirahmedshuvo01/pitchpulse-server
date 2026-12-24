@@ -50,6 +50,12 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`PitchPulse server running on http://localhost:${PORT}`);
-});
+// Only bind a TCP port when running outside Vercel's serverless runtime.
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`PitchPulse server running on http://localhost:${PORT}`);
+  });
+}
+
+export { app };
+export default app;

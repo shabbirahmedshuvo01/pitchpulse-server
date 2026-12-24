@@ -19,10 +19,10 @@ const adminPaymentsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
 });
 
-function getStripeClient(): Stripe {
+function getStripeClient(): Stripe | null {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) {
-    throw new Error('STRIPE_SECRET_KEY environment variable is not set');
+    return null;
   }
   return new Stripe(key);
 }
@@ -59,6 +59,10 @@ router.post('/init', verifyToken, checkNotBlocked, async (req: Request, res: Res
     }
 
     const stripe = getStripeClient();
+    if (!stripe) {
+      res.status(503).json({ error: 'Payment service is not configured on the server' });
+      return;
+    }
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
 
     const session = await stripe.checkout.sessions.create({
@@ -121,6 +125,10 @@ router.post('/verify', verifyToken, checkNotBlocked, async (req: Request, res: R
     }
 
     const stripe = getStripeClient();
+    if (!stripe) {
+      res.status(503).json({ error: 'Payment service is not configured on the server' });
+      return;
+    }
     // Always verify payment status directly with Stripe's API rather than trusting client redirect params.
     const session = await stripe.checkout.sessions.retrieve(parsed.data.sessionId);
 
